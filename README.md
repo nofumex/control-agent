@@ -23,7 +23,8 @@ Stop the other bot instance first, then run `python main.py` again.
 - completed tasks;
 - task deadline changes;
 - overdue incomplete tasks at the end of the report day;
-- activity events: completed task, common note, outgoing call, incoming call longer than 30 seconds.
+- activity events: completed task, common note, outgoing call, incoming call longer than 30 seconds;
+- bonus program notification field changes: daily count of changes to `Уведомлен о бонусной программе?` per manager.
 
 The bot uses only read-only amoCRM `GET` requests. It does not write anything to CRM.
 Telegram is implemented like the sibling Sinai agents: direct `requests` calls to Telegram Bot API (`getUpdates`, `sendMessage`, `answerCallbackQuery`) without `python-telegram-bot`, `httpx`, or APScheduler.
@@ -37,6 +38,7 @@ Useful env knobs:
 
 - `LOG_LEVEL=INFO`
 - `FILE_LOG_LEVEL=INFO`
+- `BONUS_PROGRAM_FIELD_ID=603464` for the amoCRM field `Уведомлен о бонусной программе?`; set `0` to disable this counter.
 
 At `INFO` level the terminal shows CRM sync progress: report date, loaded events, current employee, overdue task fetches, call-note duration lookups, page counts, and sync completion time.
 

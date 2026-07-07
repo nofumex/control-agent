@@ -577,11 +577,11 @@ class TelegramBot:
             current = self.previous_workday(current)
         return None
 
-    @staticmethod
-    def fmt_dt(timestamp: int | str | None) -> str:
+    def fmt_dt(self, timestamp: int | str | None) -> str:
         if not timestamp:
             return "нет"
-        return dt.datetime.fromtimestamp(int(timestamp)).strftime("%d.%m.%Y %H:%M:%S")
+        timezone = ZoneInfo(self.setting_timezone())
+        return dt.datetime.fromtimestamp(int(timestamp), tz=timezone).strftime("%d.%m.%Y %H:%M:%S")
 
     @staticmethod
     def normalize(value: Any) -> str:
@@ -923,6 +923,7 @@ class TelegramBot:
         base["activity_events"] = sum(int(item.get("activity_events") or 0) for item in rows)
         base["task_completed_count"] = sum(int(item.get("task_completed_count") or 0) for item in rows)
         base["task_deadline_changed_count"] = sum(int(item.get("task_deadline_changed_count") or 0) for item in rows)
+        base["bonus_program_notified_changes_count"] = sum(int(item.get("bonus_program_notified_changes_count") or 0) for item in rows)
         base["overdue_tasks_count"] = max(int(item.get("overdue_tasks_count") or 0) for item in rows)
         base["incoming_calls_counted"] = sum(int(item.get("incoming_calls_counted") or 0) for item in rows)
         base["outgoing_calls_counted"] = sum(int(item.get("outgoing_calls_counted") or 0) for item in rows)

@@ -14,7 +14,7 @@ from .storage import Store
 ACTIVITY_EVENT_TYPES = ("task_completed", "common_note_added", "incoming_call", "outgoing_call")
 COUNT_EVENT_TYPES = ("task_completed", "task_deadline_changed")
 FETCH_EVENT_TYPES = tuple(sorted(set(ACTIVITY_EVENT_TYPES + COUNT_EVENT_TYPES)))
-REPORT_SNAPSHOT_VERSION = 2
+REPORT_SNAPSHOT_VERSION = 3
 ASSISTANT_USER_ID = 13798518
 EVENT_USER_ALIASES = {0: ASSISTANT_USER_ID}
 
@@ -27,6 +27,7 @@ class EmployeeStats:
     activity_events: int = 0
     task_completed_count: int = 0
     task_deadline_changed_count: int = 0
+    bonus_program_notified_changes_count: int = 0
     overdue_tasks_count: int = 0
     first_event_at: str | None = None
     last_event_at: str | None = None
@@ -66,6 +67,29 @@ def employee_name_map(client: ReadOnlyAmoCRMClient) -> dict[int, AmoUser]:
     return {user.id: user for user in (AmoUser.from_payload(item) for item in client.users())}
 
 
+def bonus_program_field_event_type(field_id: int) -> str | None:
+    if field_id <= 0:
+        return None
+    return f"custom_field_{field_id}_value_changed"
+
+
+def report_event_types(config: Config) -> tuple[str, ...]:
+    event_types = set(FETCH_EVENT_TYPES)
+    bonus_event_type = bonus_program_field_event_type(config.bonus_program_field_id)
+    if bonus_event_type:
+        event_types.add(bonus_event_type)
+    return tuple(sorted(event_types))
+
+
+def _dedupe_events(events: list[dict]) -> list[dict]:
+    by_id: dict[str, dict] = {}
+    for event in events:
+        event_id = event.get("id")
+        key = str(event_id) if event_id is not None else f"{event.get('type')}:{event.get('created_at')}:{event.get('created_by')}:{event.get('entity_id')}"
+        by_id[key] = event
+    return sorted(by_id.values(), key=lambda item: (item.get("created_at", 0), str(item.get("id"))))
+
+
 def build_daily_report(
     client: ReadOnlyAmoCRMClient,
     store: Store,
@@ -92,8 +116,13 @@ def build_daily_report(
     event_user_ids = sorted(set(employee_ids) | set(EVENT_USER_ALIASES))
     start = dt.datetime.combine(report_date, dt.time.min, tz)
     end = dt.datetime.combine(report_date, dt.time.max.replace(microsecond=0), tz)
-    logger.info("report {}: loading events window={}..{} users={}", report_date, int(start.timestamp()), int(end.timestamp()), len(event_user_ids))
+    bonus_event_type = bonus_program_field_event_type(config.bonus_program_field_id)
+    logger.info("report {}: loading events window={}..{} users={} types={}", report_date, int(start.timestamp()), int(end.timestamp()), len(event_user_ids), FETCH_EVENT_TYPES)
     events = client.events(int(start.timestamp()), int(end.timestamp()), FETCH_EVENT_TYPES, event_user_ids)
+    if bonus_event_type:
+        logger.info("report {}: loading bonus program field events type={}", report_date, bonus_event_type)
+        bonus_events = client.events(int(start.timestamp()), int(end.timestamp()), (bonus_event_type,), event_user_ids)
+        events = _dedupe_events([*events, *bonus_events])
     logger.info("report {}: loaded events={}", report_date, len(events))
     events_by_user: dict[int, list[dict]] = {user_id: [] for user_id in employee_ids}
     for event in events:
@@ -125,14 +154,16 @@ def build_daily_report(
             events=events_by_user.get(user_id, []),
             day_end_ts=int(end.timestamp()),
             tz=tz,
+            bonus_program_event_type=bonus_event_type,
         )
         logger.info(
-            "report {}: employee {} done work={}s completed={} deadline_changes={} overdue={} activity={}",
+            "report {}: employee {} done work={}s completed={} deadline_changes={} bonus_changes={} overdue={} activity={}",
             report_date,
             user_id,
             user_stats.continuous_work_seconds,
             user_stats.task_completed_count,
             user_stats.task_deadline_changed_count,
+            user_stats.bonus_program_notified_changes_count,
             user_stats.overdue_tasks_count,
             user_stats.activity_events,
         )
@@ -158,6 +189,7 @@ def _stats_for_user(
     events: list[dict],
     day_end_ts: int,
     tz: ZoneInfo,
+    bonus_program_event_type: str | None,
 ) -> EmployeeStats:
     activity_timestamps: list[int] = []
     stats = EmployeeStats(amo_user_id=user_id, name=name)
@@ -168,6 +200,8 @@ def _stats_for_user(
             stats.task_completed_count += 1
         elif event_type == "task_deadline_changed":
             stats.task_deadline_changed_count += 1
+        elif bonus_program_event_type and event_type == bonus_program_event_type:
+            stats.bonus_program_notified_changes_count += 1
 
         if _is_activity_event(client, store, config, event):
             created_at = int(event.get("created_at") or 0)
@@ -269,6 +303,7 @@ def render_report(report_date: dt.date, timezone_name: str, stats: list[Employee
                 f"Работа непрерывными сессиями: {format_duration(item.continuous_work_seconds)}",
                 f"Завершение задач: {item.task_completed_count}",
                 f"Изменение даты исполнения задач: {item.task_deadline_changed_count}",
+                f"Уведомлен о бонусной программе: {item.bonus_program_notified_changes_count}",
                 f"Просроченные задачи: {item.overdue_tasks_count}",
                 f"Рабочие события: {item.activity_events}"
                 + (f" ({item.first_event_at}-{item.last_event_at})" if item.first_event_at and item.last_event_at else ""),
@@ -293,6 +328,7 @@ def render_employee_report(report_date: dt.date, timezone_name: str, employee: d
             f"Рабочие события: {employee.get('activity_events', 0)} ({active_span})",
             f"Завершение задач: {employee.get('task_completed_count', 0)}",
             f"Переносы даты исполнения: {employee.get('task_deadline_changed_count', 0)}",
+            f"Уведомлен о бонусной программе: {employee.get('bonus_program_notified_changes_count', 0)}",
             f"Просроченные задачи: {employee.get('overdue_tasks_count', 0)}",
             "",
             "Состав событий:",

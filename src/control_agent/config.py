@@ -25,6 +25,7 @@ class Config:
     report_send_minute: int = 0
     live_sync_interval_seconds: int = 900
     admin_history_workdays: int = 5
+    bonus_program_field_id: int = 603464
 
     @property
     def work_session_gap_seconds(self) -> int:
@@ -57,4 +58,5 @@ def load_config() -> Config:
         report_send_minute=int(os.getenv("REPORT_SEND_MINUTE", "0")),
         live_sync_interval_seconds=int(os.getenv("LIVE_SYNC_INTERVAL_SECONDS", "900")),
         admin_history_workdays=int(os.getenv("ADMIN_HISTORY_WORKDAYS", "5")),
+        bonus_program_field_id=int(os.getenv("BONUS_PROGRAM_FIELD_ID", "603464")),
     )
